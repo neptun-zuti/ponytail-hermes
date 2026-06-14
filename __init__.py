@@ -34,6 +34,9 @@ logger = logging.getLogger(__name__)
 # Current mode per session.  Keyed by session_id.
 _session_modes: Dict[str, str] = {}
 
+# Pending skill to inject on next pre_llm_call (set by slash commands).
+_pending_skill: Optional[str] = None
+
 # ---------------------------------------------------------------------------
 # Instructions builder
 # ---------------------------------------------------------------------------
@@ -156,12 +159,23 @@ def _on_pre_llm_call(
 
     Detects deactivation phrases ("stop ponytail", "normal mode") in the
     user message to suppress injection for the rest of the session.
+    Also injects pending skill content set by slash commands.
     Mode is set via config file / env var; slash commands handle persistence.
     """
+    global _pending_skill
+
     if not isinstance(user_message, str):
         user_message = ""
 
     prompt = user_message.strip().lower()
+
+    # --- Pending skill injection (from slash commands) ---
+    if _pending_skill is not None:
+        skill_name = _pending_skill
+        _pending_skill = None
+        body = _read_skill(skill_name)
+        if body:
+            return {"context": re.sub(r"^---[\s\S]*?---\s*", "", body).strip()}
 
     # --- Deactivation ---
     if re.search(r"\b(stop ponytail|normal mode)\b", prompt, re.IGNORECASE):
@@ -189,18 +203,14 @@ _HELP_TEXT = """\
 /ponytail — lazy senior dev mode
 
 Usage:
-  /ponytail              Toggle or activate with default mode
-  /ponytail lite         Build what's asked, name the lazier alternative
-  /ponytail full         The ladder enforced (default)
-  /ponytail ultra        YAGNI extremist, deletion before addition
-  /ponytail off          Deactivate
-  /ponytail status       Show current mode
-  /ponytail default X    Set persistent default mode
+  /ponytail              Show current default mode
+  /ponytail default X    Set persistent default (lite, full, ultra, off)
+  /ponytail status       Show status
 
-Subcommands:
-  /ponytail-review       Over-engineering review (one-shot skill)
-  /ponytail-audit        Whole-repo over-engineering audit
-  /ponytail-help         This help card
+Subcommands (one-shot skills — activate, then ask your question):
+  /ponytail-review       Over-engineering review
+  /ponytail-audit        Whole-repo audit
+  /ponytail-help         This card
 
 Deactivate: "stop ponytail" or "normal mode" in any message.
 """
@@ -252,23 +262,21 @@ def _handle_ponytail(raw_args: str) -> Optional[str]:
 
 
 def _handle_ponytail_review(raw_args: str = "") -> Optional[str]:
-    """Handle /ponytail-review command."""
-    body = _read_skill("ponytail-review")
-    if body:
-        return re.sub(r"^---[\s\S]*?---\s*", "", body).strip()
-    return "ponytail-review skill not found."
+    """Handle /ponytail-review command. Sets flag for pre_llm_call to inject."""
+    global _pending_skill
+    _pending_skill = "ponytail-review"
+    return "ponytail-review mode active. Ask me to review something — I'll scan for over-engineering."
 
 
 def _handle_ponytail_audit(raw_args: str = "") -> Optional[str]:
-    """Handle /ponytail-audit command."""
-    body = _read_skill("ponytail-audit")
-    if body:
-        return re.sub(r"^---[\s\S]*?---\s*", "", body).strip()
-    return "ponytail-audit skill not found."
+    """Handle /ponytail-audit command. Sets flag for pre_llm_call to inject."""
+    global _pending_skill
+    _pending_skill = "ponytail-audit"
+    return "ponytail-audit mode active. Say 'audit this codebase' and I'll scan the whole repo for bloat."
 
 
 def _handle_ponytail_help(raw_args: str = "") -> Optional[str]:
-    """Handle /ponytail-help command."""
+    """Handle /ponytail-help command. Returns the reference card directly."""
     body = _read_skill("ponytail-help")
     if body:
         return re.sub(r"^---[\s\S]*?---\s*", "", body).strip()
