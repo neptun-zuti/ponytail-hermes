@@ -1,0 +1,12 @@
+name: ponytail
+version: 0.1.0
+description: >
+  Lazy senior dev mode for Hermes. Forces the laziest solution that actually
+  works — YAGNI, stdlib first, no unrequested abstractions. Auto-injects
+  instructions every turn. Supports intensity levels: lite, full (default),
+  ultra. Activate with /ponytail or "ponytail" in your message.
+author: DietrichGebert
+kind: standalone
+provides_hooks:
+  - on_session_start
+  - pre_llm_call
