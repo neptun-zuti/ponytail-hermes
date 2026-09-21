@@ -53,11 +53,71 @@ def _read_skill(name: str) -> Optional[str]:
         return None
 
 
+# Heading annotation marking a section as applying only to certain modes:
+#   ## The ladder {full, ultra}
+_SECTION_MODES_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*\{([^}]*)\}\s*$")
+_HEADING_RE = re.compile(r"^(#{1,6})\s+")
+
+
+def _parse_section_modes(line: str):
+    """Return (depth, heading_without_annotation, modes) for an annotated heading.
+
+    ``modes`` is a set of normalized mode names, or None when the heading carries
+    no annotation (meaning: applies to every mode).
+    """
+    match = _SECTION_MODES_RE.match(line)
+    if not match:
+        heading = _HEADING_RE.match(line)
+        return (len(heading.group(1)), line, None) if heading else (None, line, None)
+
+    depth, text, raw = len(match.group(1)), match.group(2), match.group(3)
+    modes = {
+        normalized
+        for normalized in (normalize_mode(part.strip()) for part in raw.split(","))
+        if normalized
+    }
+    # An annotation we cannot parse is treated as "all modes" rather than
+    # silently dropping the section.
+    if not modes:
+        return depth, line, None
+    return depth, f"{'#' * depth} {text}", modes
+
+
 def _filter_skill_for_mode(body: str, mode: str) -> str:
-    """Strip frontmatter and filter mode-specific table rows/examples."""
+    """Strip frontmatter and filter content that does not apply to ``mode``.
+
+    Three levels of granularity, all optional and backwards compatible:
+
+    * Sections  — ``## The ladder {full, ultra}`` drops the whole section (up to
+      the next heading at the same or shallower depth) unless ``mode`` matches.
+    * Table rows — ``| **lite** | ... |``
+    * Examples   — ``- lite: ...``
+
+    Without section annotations only rows and examples are filtered, which is
+    what every mode used to get: near-identical output regardless of level.
+    """
     without_frontmatter = re.sub(r"^---[\s\S]*?---\s*", "", body)
     lines = []
+    skip_until_depth = None  # inside a section that does not apply to this mode
+
     for line in without_frontmatter.splitlines():
+        depth, cleaned, modes = _parse_section_modes(line)
+
+        if skip_until_depth is not None:
+            # A heading at the same or shallower depth ends the skipped section.
+            if depth is not None and depth <= skip_until_depth:
+                skip_until_depth = None
+            else:
+                continue
+
+        if depth is not None and modes is not None and mode not in modes:
+            skip_until_depth = depth
+            continue
+
+        if depth is not None:
+            lines.append(cleaned)
+            continue
+
         # Table row with mode label: | **lite** | ... |
         table_match = re.match(r"^\|\s*\*\*(.+?)\*\*\s*\|", line)
         if table_match:
@@ -71,7 +131,10 @@ def _filter_skill_for_mode(body: str, mode: str) -> str:
             if label_mode and label_mode != mode:
                 continue
         lines.append(line)
-    return "\n".join(lines)
+
+    # Collapse the blank-line runs left behind by removed sections.
+    collapsed = re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
+    return collapsed.strip()
 
 
 def _get_ponytail_instructions(mode: str) -> str:
